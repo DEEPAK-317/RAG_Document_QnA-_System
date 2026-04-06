@@ -29,19 +29,25 @@ app = FastAPI(
     version="2.1.0",
 )
 
+# ── Path Resolution for Serverless ──────────────────────────────────────
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+TMP_DIR = "/tmp"  # Vercel only allows writing to /tmp
 
-templates = Jinja2Templates(directory="templates")
+# ── AI Models (Deferred Initialization) ──────────────────────────────
+def get_embedding_model():
+    return MistralAIEmbeddings(
+        model="mistral-embed",
+        mistral_api_key=MISTRAL_API_KEY or "dummy_key",
+    )
 
-# ── AI Models ────────────────────────────────────────────────────────
-embedding_model = MistralAIEmbeddings(
-    model="mistral-embed",
-    mistral_api_key=MISTRAL_API_KEY,
-)
-llm = ChatMistralAI(
-    model="mistral-large-latest",
-    mistral_api_key=MISTRAL_API_KEY,
-    temperature=0.3,
-)
+def get_llm():
+    return ChatMistralAI(
+        model="mistral-large-latest",
+        mistral_api_key=MISTRAL_API_KEY or "dummy_key",
+        temperature=0.3,
+    )
+
 
 # ── Prompt Template ──────────────────────────────────────────────────
 prompt_template = ChatPromptTemplate.from_messages([
@@ -110,8 +116,8 @@ async def upload_file(file: UploadFile = File(...)):
             detail=f"File too large ({len(contents) // (1024*1024)}MB). Maximum is 25MB."
         )
 
-    # Save file temporarily
-    file_path = os.path.join("document_loader", file.filename)
+    # Save file temporarily to Serverless /tmp directory
+    file_path = os.path.join(TMP_DIR, file.filename)
     try:
         with open(file_path, "wb") as f:
             f.write(contents)
@@ -149,11 +155,11 @@ async def upload_file(file: UploadFile = File(...)):
                 logger.warning(f"Could not delete Chroma-db folder: {e}")
 
         # Build new vector store in-memory (no file locking issues on Windows)
+        # Using Ephemeral client implicitly for Serverless environments
         vector_store = Chroma.from_documents(
             documents=chunks,
-            embedding=embedding_model,
+            embedding=get_embedding_model(),
         )
-
 
         # Create MMR retriever for diverse, relevant context
         retriever = vector_store.as_retriever(
@@ -208,7 +214,7 @@ async def ask_question(data: dict):
             "question": query,
         })
 
-        response = llm.invoke(final_prompt)
+        response = get_llm().invoke(final_prompt)
 
         logger.info(f"💬 Q: {query[:80]}... → answered")
 
