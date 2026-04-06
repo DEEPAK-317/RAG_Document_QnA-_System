@@ -32,7 +32,8 @@ app = FastAPI(
 # ── Path Resolution for Serverless ──────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
-TMP_DIR = "/tmp"  # Vercel only allows writing to /tmp
+import tempfile
+TMP_DIR = tempfile.gettempdir()  # Works on both Windows and Vercel (/tmp)
 
 # ── AI Models (Deferred Initialization) ──────────────────────────────
 def get_embedding_model():
@@ -76,10 +77,10 @@ current_pdf_name = None
 current_page_count = 0
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25MB
 
-# ── Ensure directories exist ─────────────────────────────────────────
-os.makedirs("document_loader", exist_ok=True)
-os.makedirs("Chroma-db", exist_ok=True)
-
+# ── Ensure directories exist (only in /tmp for Vercel) ────────────────
+# Vercel's filesystem is read-only except for /tmp.
+os.makedirs(os.path.join(TMP_DIR, "document_loader"), exist_ok=True)
+# We don't need a persistent Chroma-db directory if we are using in-memory vector storage.
 
 # ── Routes ───────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
@@ -147,12 +148,8 @@ async def upload_file(file: UploadFile = File(...)):
 
         logger.info(f"📦 Created {len(chunks)} chunks from {page_count} pages")
 
-        # Clear old vector store if exists
-        if os.path.exists("Chroma-db"):
-            try:
-                shutil.rmtree("Chroma-db")
-            except Exception as e:
-                logger.warning(f"Could not delete Chroma-db folder: {e}")
+        # No need to manually clear folders if we use pure in-memory vector store.
+        # If we were using persistent storage, it should be in TMP_DIR.
 
         # Build new vector store in-memory (no file locking issues on Windows)
         # Using Ephemeral client implicitly for Serverless environments
@@ -236,11 +233,5 @@ async def reset():
     retriever = None
     current_pdf_name = None
     current_page_count = 0
-
-    if os.path.exists("Chroma-db"):
-        try:
-            shutil.rmtree("Chroma-db")
-        except Exception:
-            pass
 
     return {"message": "Session reset successfully. You can upload a new PDF."}
